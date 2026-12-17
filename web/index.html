@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Concurrent KV Store &amp; WAL Console</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --accent:#38bdf8; --ok:#22c55e; --text:#f1f5f9; --muted:#94a3b8; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); padding:24px; }
+    .wrap { max-width:920px; margin:0 auto; }
+    h1 { margin:0 0 6px; font-size:1.5rem; }
+    p.sub { margin:0 0 20px; color:var(--muted); font-size:0.95rem; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:20px; }
+    .stat { background:var(--card); padding:14px; border-radius:10px; border:1px solid #334155; }
+    .stat small { color:var(--muted); display:block; font-size:0.78rem; }
+    .stat strong { font-size:1.3rem; color:var(--accent); }
+    .card { background:var(--card); padding:18px; border-radius:12px; border:1px solid #334155; margin-bottom:16px; }
+    .row { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+    input { flex:1; min-width:140px; padding:10px 12px; border-radius:8px; border:1px solid #475569; background:#0f172a; color:var(--text); }
+    button { padding:10px 16px; border-radius:8px; border:0; background:var(--accent); color:#0f172a; font-weight:700; cursor:pointer; }
+    button.secondary { background:#334155; color:var(--text); }
+    pre { background:#020617; padding:12px; border-radius:8px; overflow:auto; font-size:0.85rem; margin:0; color:#cbd5e1; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Concurrent KV Store &amp; Write-Ahead Log Console</h1>
+    <p class="sub">Java ReentrantReadWriteLock Engine + Min-Heap TTL Eviction + Atomic WAL Compaction</p>
+
+    <div class="grid" id="stats"></div>
+
+    <div class="card">
+      <div class="row">
+        <input id="key" placeholder="Key (e.g. session:user1)" />
+        <input id="val" placeholder="Value (e.g. token_xyz)" />
+        <input id="ttl" type="number" placeholder="TTL ms (0 = forever)" value="0" />
+      </div>
+      <div class="row">
+        <button onclick="putKey()">SET (PUT)</button>
+        <button class="secondary" onclick="getKey()">GET</button>
+        <button class="secondary" onclick="delKey()">DELETE</button>
+        <button class="secondary" onclick="compactWal()">COMPACT WAL</button>
+        <button class="secondary" onclick="refresh()">REFRESH</button>
+      </div>
+      <pre id="output">Ready.</pre>
+    </div>
+
+    <div class="card">
+      <strong>Live Keys</strong>
+      <pre id="keysList" style="margin-top:8px;">Loading...</pre>
+    </div>
+  </div>
+
+  <script>
+    const out = (data) => {
+      document.getElementById('output').textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+    };
+    async function refresh() {
+      const [h, k] = await Promise.all([fetch('/api/health').then(r => r.json()), fetch('/api/keys').then(r => r.json())]);
+      const items = [
+        ['Live Keys', h.live_keys], ['Hits / Misses', `${h.hits} / ${h.misses}`],
+        ['WAL Appends', h.wal_appends], ['WAL Size', `${h.wal_bytes} B`], ['Compactions', h.compactions]
+      ];
+      document.getElementById('stats').innerHTML = items.map(([l, v]) => `<div class="stat"><small>${l}</small><strong>${v}</strong></div>`).join('');
+      document.getElementById('keysList').textContent = k.keys.length ? k.keys.join('\n') : '(empty)';
+    }
+    async function putKey() {
+      const k = encodeURIComponent(document.getElementById('key').value.trim());
+      const value = document.getElementById('val').value;
+      const ttl_ms = Number(document.getElementById('ttl').value || 0);
+      const r = await fetch(`/api/kv/${k}`, { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ value, ttl_ms }) });
+      out(await r.json()); refresh();
+    }
+    async function getKey() {
+      const k = encodeURIComponent(document.getElementById('key').value.trim());
+      const r = await fetch(`/api/kv/${k}`);
+      out(await r.json()); refresh();
+    }
+    async function delKey() {
+      const k = encodeURIComponent(document.getElementById('key').value.trim());
+      const r = await fetch(`/api/kv/${k}`, { method: 'DELETE' });
+      out(await r.json()); refresh();
+    }
+    async function compactWal() {
+      const r = await fetch('/api/compact', { method: 'POST' });
+      out(await r.json()); refresh();
+    }
+    refresh();
+  </script>
+</body>
+</html>
